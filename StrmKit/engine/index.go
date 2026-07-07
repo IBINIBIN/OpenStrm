@@ -58,15 +58,21 @@ func (ix *Index) CleanOrphans(taskID int64, outputDir string, keepRelPaths map[s
 
 	deleted := 0
 	for _, relPath := range toDelete {
-		// 删除 strm 文件
 		strmPath := filepath.Join(outputDir, relPath+".strm")
-		os.Remove(strmPath)
+
+		// 删除 strm 文件；文件不存在不视为错误
+		if err := os.Remove(strmPath); err != nil && !os.IsNotExist(err) {
+			continue
+		}
 
 		// 删除索引记录
-		ix.db.Exec(
+		_, err := ix.db.Exec(
 			"DELETE FROM file_index WHERE task_id=? AND source_path=?",
 			taskID, relPath,
 		)
+		if err != nil {
+			return deleted, err
+		}
 		deleted++
 	}
 

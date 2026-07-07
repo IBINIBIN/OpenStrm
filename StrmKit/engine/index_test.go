@@ -54,8 +54,8 @@ func TestIndex_CleanOrphans(t *testing.T) {
 	dir := t.TempDir()
 	taskID, _ := store.Create(&Task{Name: "t", SourcePath: "/src", OutputPath: "/out"})
 
-	// 创建假的 strm 文件
-	strmPath := filepath.Join(dir, "old.strm")
+	// 创建假的 strm 文件（对应 index 中的 old.mp4）
+	strmPath := filepath.Join(dir, "old.mp4.strm")
 	os.WriteFile(strmPath, []byte("content"), 0644)
 
 	// 索引中有两条记录
@@ -80,5 +80,10 @@ func TestIndex_CleanOrphans(t *testing.T) {
 	// keep 的索引应保留
 	if !ix.IsProcessed(taskID, FileInfo{RelPath: "keep.mp4", Hash: "bbb", Size: 200}) {
 		t.Error("keep should still be in index")
+	}
+
+	// old.strm 应从磁盘删除
+	if _, err := os.Stat(strmPath); !os.IsNotExist(err) {
+		t.Error("old.strm should be deleted from disk")
 	}
 }
