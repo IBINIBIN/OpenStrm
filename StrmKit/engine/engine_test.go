@@ -134,3 +134,59 @@ func TestEngine_Run_SyncDelete(t *testing.T) {
 		t.Error("keep.mp4.strm should still exist")
 	}
 }
+
+func TestEngine_Run_FileErrorContinuesProcessing(t *testing.T) {
+	srcDir := t.TempDir()
+	outDir := t.TempDir()
+
+	// Create two media files: one at root, one in a subdirectory
+	os.WriteFile(filepath.Join(srcDir, "good.mp4"), make([]byte, 20<<20), 0644)
+	os.MkdirAll(filepath.Join(srcDir, "subdir"), 0755)
+	os.WriteFile(filepath.Join(srcDir, "subdir", "bad.mp4"), make([]byte, 20<<20), 0644)
+
+	// Sabotage output: create a FILE named "subdir" (not a directory)
+	// so MkdirAll fails when the generator tries to create output/subdir/bad.mp4.strm
+	os.WriteFile(filepath.Join(outDir, "subdir"), []byte("block"), 0644)
+
+	dbPath := filepath.Join(t.TempDir(), "strmkit.db")
+	engine, err := New(dbPath)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer engine.Close()
+
+	taskID, err := engine.TaskStore().Create(&Task{
+		Name:             "Partial Failure Test",
+		SourcePath:       srcDir,
+		OutputPath:       outDir,
+		StrmTemplate:     "{relative_path}",
+		FilterExtensions: []string{".mp4"},
+		MinSizeMB:        0,
+		Incremental:      false,
+		SyncDelete:       false,
+		Enabled:          true,
+	})
+	if err != nil {
+		t.Fatalf("Create task: %v", err)
+	}
+
+	runErr := engine.Run(taskID)
+	if runErr == nil {
+		t.Fatal("expected an error due to the sabotaged subdirectory, got nil")
+	}
+
+	// good.mp4.strm should still have been created despite the error on bad.mp4
+	goodStrm := filepath.Join(outDir, "good.mp4.strm")
+	if _, err := os.Stat(goodStrm); os.IsNotExist(err) {
+		t.Error("good.mp4.strm should exist — file errors must not block other files")
+	}
+
+	// bad.mp4.strm should NOT exist (its generation was blocked);
+	// stat fails with ENOTDIR because subdir is a file, not ENOENT.
+	badStrm := filepath.Join(outDir, "subdir", "bad.mp4.strm")
+	if _, err := os.Stat(badStrm); err == nil {
+		t.Error("bad.mp4.strm should NOT exist — its directory was blocked")
+	}
+
+	t.Logf("run error (expected): %v", runErr)
+}

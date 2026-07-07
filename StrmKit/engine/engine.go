@@ -93,6 +93,7 @@ func (e *Engine) runTask(taskID int64, task *Task) (newFiles, deletedFiles int, 
 	keepPaths := make(map[string]bool)
 
 	// 4. Process each file
+	var errs []string
 	for fi := range filtered {
 		keepPaths[fi.RelPath] = true
 
@@ -104,19 +105,22 @@ func (e *Engine) runTask(taskID int64, task *Task) (newFiles, deletedFiles int, 
 
 			// Generate strm
 			if err := e.generator.Generate(fi, task.StrmTemplate, task.TemplateVars, task.OutputPath); err != nil {
-				return newFiles, deletedFiles, fmt.Errorf("generate %s: %w", fi.RelPath, err)
+				errs = append(errs, fmt.Sprintf("generate %s: %v", fi.RelPath, err))
+				continue
 			}
 
 			// Copy companion files
 			if len(task.CompanionFiles) > 0 {
 				if err := e.copier.Copy(fi, task.CompanionFiles, task.OutputPath); err != nil {
-					return newFiles, deletedFiles, fmt.Errorf("copy %s: %w", fi.RelPath, err)
+					errs = append(errs, fmt.Sprintf("copy %s: %v", fi.RelPath, err))
+					continue
 				}
 			}
 
 			// Mark as processed
 			if err := e.index.Mark(taskID, fi); err != nil {
-				return newFiles, deletedFiles, fmt.Errorf("mark %s: %w", fi.RelPath, err)
+				errs = append(errs, fmt.Sprintf("mark %s: %v", fi.RelPath, err))
+				continue
 			}
 
 			newFiles++
@@ -139,6 +143,10 @@ func (e *Engine) runTask(taskID int64, task *Task) (newFiles, deletedFiles int, 
 			return newFiles, deletedFiles, scanErr
 		}
 	default:
+	}
+
+	if len(errs) > 0 {
+		return newFiles, deletedFiles, fmt.Errorf("engine: %d file error(s): %v", len(errs), errs)
 	}
 
 	return newFiles, deletedFiles, nil
