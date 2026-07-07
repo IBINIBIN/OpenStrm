@@ -16,6 +16,11 @@ func NewServer(eng *engine.Engine, addr string) *Server {
 }
 
 func (s *Server) ListenAndServe() error {
+	return http.ListenAndServe(s.addr, s.Handler())
+}
+
+// Handler returns the fully configured http.Handler with all middleware applied.
+func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("POST /api/tasks", s.handleCreate)
@@ -31,5 +36,5 @@ func (s *Server) ListenAndServe() error {
 	handler = loggingMiddleware(handler)
 	handler = corsMiddleware(handler)
 
-	return http.ListenAndServe(s.addr, handler)
+	return handler
 }
