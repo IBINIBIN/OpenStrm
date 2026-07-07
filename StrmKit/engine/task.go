@@ -32,9 +32,18 @@ func NewTaskStore(db *sql.DB) *TaskStore {
 }
 
 func (s *TaskStore) Create(t *Task) (int64, error) {
-	tvJSON, _ := json.Marshal(t.TemplateVars)
-	feJSON, _ := json.Marshal(t.FilterExtensions)
-	cfJSON, _ := json.Marshal(t.CompanionFiles)
+	tvJSON, err := marshalJSONField(t.TemplateVars)
+	if err != nil {
+		return 0, err
+	}
+	feJSON, err := marshalJSONField(t.FilterExtensions)
+	if err != nil {
+		return 0, err
+	}
+	cfJSON, err := marshalJSONField(t.CompanionFiles)
+	if err != nil {
+		return 0, err
+	}
 
 	res, err := s.db.Exec(
 		`INSERT INTO tasks (name, source_path, output_path, strm_template, template_vars,
@@ -82,11 +91,20 @@ func (s *TaskStore) List() ([]*Task, error) {
 }
 
 func (s *TaskStore) Update(t *Task) error {
-	tvJSON, _ := json.Marshal(t.TemplateVars)
-	feJSON, _ := json.Marshal(t.FilterExtensions)
-	cfJSON, _ := json.Marshal(t.CompanionFiles)
+	tvJSON, err := marshalJSONField(t.TemplateVars)
+	if err != nil {
+		return err
+	}
+	feJSON, err := marshalJSONField(t.FilterExtensions)
+	if err != nil {
+		return err
+	}
+	cfJSON, err := marshalJSONField(t.CompanionFiles)
+	if err != nil {
+		return err
+	}
 
-	_, err := s.db.Exec(
+	_, err = s.db.Exec(
 		`UPDATE tasks SET name=?, source_path=?, output_path=?, strm_template=?,
 		 template_vars=?, filter_extensions=?, min_size_mb=?, companion_files=?,
 		 incremental=?, sync_delete=?, enabled=?, updated_at=datetime('now')
@@ -105,27 +123,45 @@ func (s *TaskStore) Delete(id int64) error {
 
 // --- helpers ---
 
-func scanTask(row *sql.Row) (*Task, error) {
+// scanner matches both *sql.Row and *sql.Rows.
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+// scanTaskFrom scans a single row into a Task using either *sql.Row or *sql.Rows.
+func scanTaskFrom(s scanner) (*Task, error) {
 	t := &Task{}
 	var tvJSON, feJSON, cfJSON string
 	var incremental, syncDelete, enabled int
 	var createdAt, updatedAt string
 
-	err := row.Scan(&t.ID, &t.Name, &t.SourcePath, &t.OutputPath, &t.StrmTemplate,
+	err := s.Scan(&t.ID, &t.Name, &t.SourcePath, &t.OutputPath, &t.StrmTemplate,
 		&tvJSON, &feJSON, &t.MinSizeMB, &cfJSON,
 		&incremental, &syncDelete, &enabled, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, err
 	}
 
-	json.Unmarshal([]byte(tvJSON), &t.TemplateVars)
-	json.Unmarshal([]byte(feJSON), &t.FilterExtensions)
-	json.Unmarshal([]byte(cfJSON), &t.CompanionFiles)
+	if err := json.Unmarshal([]byte(tvJSON), &t.TemplateVars); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(feJSON), &t.FilterExtensions); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(cfJSON), &t.CompanionFiles); err != nil {
+		return nil, err
+	}
 	t.Incremental = intToBool(incremental)
 	t.SyncDelete = intToBool(syncDelete)
 	t.Enabled = intToBool(enabled)
-	t.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", createdAt)
-	t.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updatedAt)
+	t.CreatedAt, err = time.Parse("2006-01-02 15:04:05", createdAt)
+	if err != nil {
+		return nil, err
+	}
+	t.UpdatedAt, err = time.Parse("2006-01-02 15:04:05", updatedAt)
+	if err != nil {
+		return nil, err
+	}
 
 	if t.TemplateVars == nil {
 		t.TemplateVars = map[string]string{}
@@ -139,38 +175,31 @@ func scanTask(row *sql.Row) (*Task, error) {
 	return t, nil
 }
 
+func scanTask(row *sql.Row) (*Task, error) {
+	return scanTaskFrom(row)
+}
+
 func scanTaskFromRows(rows *sql.Rows) (*Task, error) {
-	t := &Task{}
-	var tvJSON, feJSON, cfJSON string
-	var incremental, syncDelete, enabled int
-	var createdAt, updatedAt string
+	return scanTaskFrom(rows)
+}
 
-	err := rows.Scan(&t.ID, &t.Name, &t.SourcePath, &t.OutputPath, &t.StrmTemplate,
-		&tvJSON, &feJSON, &t.MinSizeMB, &cfJSON,
-		&incremental, &syncDelete, &enabled, &createdAt, &updatedAt)
-	if err != nil {
-		return nil, err
+// marshalJSONField marshals v to JSON. If v is nil, it returns "{}" or "[]" as
+// appropriate so the database never stores the literal "null".
+func marshalJSONField(v any) ([]byte, error) {
+	if v == nil {
+		return []byte("{}"), nil
 	}
-
-	json.Unmarshal([]byte(tvJSON), &t.TemplateVars)
-	json.Unmarshal([]byte(feJSON), &t.FilterExtensions)
-	json.Unmarshal([]byte(cfJSON), &t.CompanionFiles)
-	t.Incremental = intToBool(incremental)
-	t.SyncDelete = intToBool(syncDelete)
-	t.Enabled = intToBool(enabled)
-	t.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", createdAt)
-	t.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updatedAt)
-
-	if t.TemplateVars == nil {
-		t.TemplateVars = map[string]string{}
+	switch val := v.(type) {
+	case map[string]string:
+		if val == nil {
+			return []byte("{}"), nil
+		}
+	case []string:
+		if val == nil {
+			return []byte("[]"), nil
+		}
 	}
-	if t.FilterExtensions == nil {
-		t.FilterExtensions = []string{}
-	}
-	if t.CompanionFiles == nil {
-		t.CompanionFiles = []string{}
-	}
-	return t, nil
+	return json.Marshal(v)
 }
 
 func boolToInt(b bool) int {
