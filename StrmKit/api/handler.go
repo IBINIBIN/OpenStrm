@@ -103,18 +103,27 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if v, ok := updates["template_vars"]; ok {
 		tv, _ := json.Marshal(v)
-		json.Unmarshal(tv, &existing.TemplateVars)
+		if err := json.Unmarshal(tv, &existing.TemplateVars); err != nil {
+			writeError(w, http.StatusBadRequest, ErrCodeValidation, "invalid template_vars: "+err.Error())
+			return
+		}
 	}
 	if v, ok := updates["filter_extensions"]; ok {
 		fv, _ := json.Marshal(v)
-		json.Unmarshal(fv, &existing.FilterExtensions)
+		if err := json.Unmarshal(fv, &existing.FilterExtensions); err != nil {
+			writeError(w, http.StatusBadRequest, ErrCodeValidation, "invalid filter_extensions: "+err.Error())
+			return
+		}
 	}
 	if v, ok := updates["min_size_mb"]; ok {
 		existing.MinSizeMB = int64(v.(float64))
 	}
 	if v, ok := updates["companion_files"]; ok {
 		cv, _ := json.Marshal(v)
-		json.Unmarshal(cv, &existing.CompanionFiles)
+		if err := json.Unmarshal(cv, &existing.CompanionFiles); err != nil {
+			writeError(w, http.StatusBadRequest, ErrCodeValidation, "invalid companion_files: "+err.Error())
+			return
+		}
 	}
 	if v, ok := updates["incremental"]; ok {
 		existing.Incremental = v.(bool)
@@ -179,10 +188,14 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lastLog := logs[0]
+	var errorVal any
+	if lastLog.ErrorMsg != "" {
+		errorVal = lastLog.ErrorMsg
+	}
 	writeOK(w, map[string]any{
 		"new_files":     lastLog.NewFiles,
 		"deleted_files": lastLog.DeletedFiles,
-		"error":         lastLog.ErrorMsg,
+		"error":         errorVal,
 	})
 }
 
