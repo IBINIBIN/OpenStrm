@@ -4,81 +4,31 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
-func TestOK_SetsCorrectFields(t *testing.T) {
-	r := OK(nil)
-	if r.Code != CodeOK {
-		t.Errorf("Code = %d, want %d", r.Code, CodeOK)
-	}
-	if r.Message != "ok" {
-		t.Errorf("Message = %q, want %q", r.Message, "ok")
-	}
-	if r.Data != nil {
-		t.Errorf("Data = %v, want nil", r.Data)
-	}
-}
-
-func TestOK_WithData(t *testing.T) {
-	data := map[string]string{"key": "value"}
-	r := OK(data)
-	if r.Code != CodeOK {
-		t.Errorf("Code = %d, want %d", r.Code, CodeOK)
-	}
-	if r.Data.(map[string]string)["key"] != "value" {
-		t.Errorf("Data = %v, want %v", r.Data, data)
-	}
-}
-
-func TestError_UsesDefaultMessageWhenEmpty(t *testing.T) {
-	r := Error(CodeNotFound, "")
-	if r.Code != CodeNotFound {
-		t.Errorf("Code = %d, want %d", r.Code, CodeNotFound)
-	}
-	if r.Message != "not found" {
-		t.Errorf("Message = %q, want %q", r.Message, "not found")
-	}
-}
-
-func TestError_UsesCustomMessage(t *testing.T) {
-	r := Error(CodeInvalid, "name is required")
-	if r.Message != "name is required" {
-		t.Errorf("Message = %q, want %q", r.Message, "name is required")
-	}
-}
-
-func TestError_KnownCodesHaveDefaultText(t *testing.T) {
+func TestErrCodeConstants(t *testing.T) {
 	tests := []struct {
-		code     int
-		wantText string
+		got  int
+		want int
 	}{
-		{CodeOK, "ok"},
-		{CodeNotFound, "not found"},
-		{CodeInvalid, "invalid request"},
-		{CodeConflict, "conflict"},
-		{CodeInternal, "internal error"},
+		{ErrCodeOK, 0},
+		{ErrCodeNotFound, 40001},
+		{ErrCodeValidation, 40002},
+		{ErrCodeDisabled, 40003},
+		{ErrCodeEngine, 50001},
+		{ErrCodeInternal, 50002},
 	}
 	for _, tt := range tests {
-		r := Error(tt.code, "")
-		if r.Message != tt.wantText {
-			t.Errorf("Code %d: Message = %q, want %q", tt.code, r.Message, tt.wantText)
+		if tt.got != tt.want {
+			t.Errorf("got %d, want %d", tt.got, tt.want)
 		}
 	}
 }
 
-func TestError_UnknownCodeReturnsEmpty(t *testing.T) {
-	r := Error(99999, "")
-	if r.Message != "" {
-		t.Errorf("Message = %q, want empty for unknown code", r.Message)
-	}
-}
-
-func TestResponse_WriteJSON_Success(t *testing.T) {
+func TestWriteOK_SetsCorrectStatusAndHeaders(t *testing.T) {
 	w := httptest.NewRecorder()
-	r := OK(map[string]int{"count": 42})
-	r.WriteJSON(w)
+	writeOK(w, nil)
 
 	resp := w.Result()
 	defer resp.Body.Close()
@@ -89,52 +39,135 @@ func TestResponse_WriteJSON_Success(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q, want application/json", ct)
 	}
+}
+
+func TestWriteOK_BodyContainsData(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeOK(w, map[string]string{"key": "value"})
+
+	resp := w.Result()
+	defer resp.Body.Close()
+
+	var body Response
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal("decode response body:", err)
+	}
+
+	if body.Code != ErrCodeOK {
+		t.Errorf("code = %d, want %d", body.Code, ErrCodeOK)
+	}
+	if body.Message != "ok" {
+		t.Errorf("message = %q, want %q", body.Message, "ok")
+	}
+	if body.Data == nil {
+		t.Error("data should not be nil when payload is provided")
+	}
+}
+
+func TestWriteOK_WithNilData(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeOK(w, nil)
+
+	resp := w.Result()
+	defer resp.Body.Close()
 
 	var body map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatal("decode response body:", err)
 	}
-	if body["code"].(float64) != 0 {
-		t.Errorf("code = %v, want 0", body["code"])
+
+	// "data" key must always be present even when nil.
+	if _, ok := body["data"]; !ok {
+		t.Error("response must contain 'data' key")
 	}
 }
 
-func TestResponse_WriteJSON_ErrorCodeMapsToHTTPStatus(t *testing.T) {
+func TestWriteError_SetsCorrectStatus(t *testing.T) {
 	tests := []struct {
+		name     string
+		status   int
 		code     int
+		message  string
 		wantHTTP int
 	}{
-		{CodeNotFound, http.StatusNotFound},
-		{CodeInvalid, http.StatusBadRequest},
-		{CodeConflict, http.StatusConflict},
-		{CodeInternal, http.StatusInternalServerError},
+		{"not found", http.StatusNotFound, ErrCodeNotFound, "not found", http.StatusNotFound},
+		{"validation", http.StatusBadRequest, ErrCodeValidation, "invalid", http.StatusBadRequest},
+		{"disabled", http.StatusForbidden, ErrCodeDisabled, "disabled", http.StatusForbidden},
+		{"engine", http.StatusInternalServerError, ErrCodeEngine, "engine error", http.StatusInternalServerError},
+		{"internal", http.StatusInternalServerError, ErrCodeInternal, "internal error", http.StatusInternalServerError},
 	}
 	for _, tt := range tests {
-		w := httptest.NewRecorder()
-		Error(tt.code, "").WriteJSON(w)
-		resp := w.Result()
-		resp.Body.Close()
-		if resp.StatusCode != tt.wantHTTP {
-			t.Errorf("Code %d: HTTP status = %d, want %d", tt.code, resp.StatusCode, tt.wantHTTP)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			writeError(w, tt.status, tt.code, tt.message)
+
+			resp := w.Result()
+			defer resp.Body.Close()
+
+			if resp.StatusCode != tt.wantHTTP {
+				t.Errorf("HTTP status = %d, want %d", resp.StatusCode, tt.wantHTTP)
+			}
+			if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+				t.Errorf("Content-Type = %q, want application/json", ct)
+			}
+		})
 	}
 }
 
-func TestResponse_JSONMarshaling(t *testing.T) {
-	// Verifies that success responses include "data" and error responses omit it.
-	okJSON, err := json.Marshal(OK("hello"))
-	if err != nil {
-		t.Fatal("marshal OK:", err)
-	}
-	if !strings.Contains(string(okJSON), `"data"`) {
-		t.Error("OK response should contain data field")
+func TestWriteError_BodyContainsNullData(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeError(w, http.StatusBadRequest, ErrCodeValidation, "bad input")
+
+	resp := w.Result()
+	defer resp.Body.Close()
+
+	var body Response
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal("decode response body:", err)
 	}
 
-	errJSON, err := json.Marshal(Error(CodeInternal, "oops"))
-	if err != nil {
-		t.Fatal("marshal Error:", err)
+	if body.Code != ErrCodeValidation {
+		t.Errorf("code = %d, want %d", body.Code, ErrCodeValidation)
 	}
-	if strings.Contains(string(errJSON), `"data"`) {
-		t.Error("Error response should omit data field")
+	if body.Message != "bad input" {
+		t.Errorf("message = %q, want %q", body.Message, "bad input")
+	}
+	if body.Data != nil {
+		t.Error("error response must have nil data")
+	}
+
+	// Also verify the raw JSON has "data": null (not omitted).
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal("marshal response:", err)
+	}
+	var rawMap map[string]any
+	if err := json.Unmarshal(raw, &rawMap); err != nil {
+		t.Fatal("unmarshal raw JSON:", err)
+	}
+	if rawMap["data"] != nil {
+		t.Error("raw JSON must contain 'data' field set to null")
+	}
+}
+
+func TestWriteError_DataIsNullNotOmitted(t *testing.T) {
+	// Verify that error responses explicitly serialize "data": null
+	// rather than omitting the field.
+	w := httptest.NewRecorder()
+	writeError(w, http.StatusInternalServerError, ErrCodeInternal, "oops")
+
+	resp := w.Result()
+	defer resp.Body.Close()
+
+	var rawMap map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&rawMap); err != nil {
+		t.Fatal("decode response body:", err)
+	}
+
+	if _, ok := rawMap["data"]; !ok {
+		t.Error("error response must contain 'data' key in JSON")
+	}
+	if rawMap["data"] != nil {
+		t.Errorf("error response 'data' must be null, got %v", rawMap["data"])
 	}
 }

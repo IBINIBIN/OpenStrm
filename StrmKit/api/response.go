@@ -5,7 +5,7 @@
 //	{
 //	  "code":    0,          // business code; 0 means success
 //	  "message": "ok",       // human-readable summary
-//	  "data":    {...}       // payload; omitted on error
+//	  "data":    {...}       // payload; null on error
 //	}
 //
 // Callers should inspect the code field rather than HTTP status alone.
@@ -16,62 +16,38 @@ import (
 	"net/http"
 )
 
-// Predefined business codes.
+// Predefined business error codes.
 const (
-	CodeOK       = 0     // success
-	CodeNotFound = 40401 // requested resource does not exist
-	CodeInvalid  = 40001 // invalid request parameters
-	CodeConflict = 40901 // resource conflict (e.g. duplicate name)
-	CodeInternal = 50001 // unexpected internal error
+	ErrCodeOK         = 0
+	ErrCodeNotFound   = 40001
+	ErrCodeValidation = 40002
+	ErrCodeDisabled   = 40003
+	ErrCodeEngine     = 50001
+	ErrCodeInternal   = 50002
 )
-
-// codeText maps codes to default human-readable messages.
-var codeText = map[int]string{
-	CodeOK:       "ok",
-	CodeNotFound: "not found",
-	CodeInvalid:  "invalid request",
-	CodeConflict: "conflict",
-	CodeInternal: "internal error",
-}
 
 // Response is the unified JSON envelope for every API response.
 type Response struct {
 	Code    int    `json:"code"`
+	Data    any    `json:"data"`
 	Message string `json:"message"`
-	Data    any    `json:"data,omitempty"`
 }
 
-// OK builds a successful response with optional data.
-func OK(data any) *Response {
-	return &Response{Code: CodeOK, Message: codeText[CodeOK], Data: data}
-}
-
-// Error builds an error response with the given business code and a
-// human-readable detail string. If msg is empty the default text for the
-// code is used.
-func Error(code int, msg string) *Response {
-	if msg == "" {
-		msg = codeText[code]
-	}
-	return &Response{Code: code, Message: msg}
-}
-
-// WriteJSON serializes r as JSON and writes it to w with the appropriate
-// HTTP status code derived from the business code.
-func (r *Response) WriteJSON(w http.ResponseWriter) {
+// writeJSON serializes resp as JSON and writes it to w with the given HTTP
+// status code and Content-Type header.
+func writeJSON(w http.ResponseWriter, status int, resp Response) {
 	w.Header().Set("Content-Type", "application/json")
-
-	status := http.StatusOK
-	switch {
-	case r.Code == CodeNotFound:
-		status = http.StatusNotFound
-	case r.Code == CodeInvalid:
-		status = http.StatusBadRequest
-	case r.Code == CodeConflict:
-		status = http.StatusConflict
-	case r.Code == CodeInternal:
-		status = http.StatusInternalServerError
-	}
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(r)
+	json.NewEncoder(w).Encode(resp)
+}
+
+// writeOK sends a 200 OK response with the given data payload.
+func writeOK(w http.ResponseWriter, data any) {
+	writeJSON(w, 200, Response{Code: ErrCodeOK, Data: data, Message: "ok"})
+}
+
+// writeError sends an error response with the given HTTP status, business
+// error code, and human-readable message.
+func writeError(w http.ResponseWriter, status int, code int, message string) {
+	writeJSON(w, status, Response{Code: code, Data: nil, Message: message})
 }
