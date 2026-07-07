@@ -33,7 +33,9 @@ var runCmd = &cobra.Command{
 			}
 			wasDisabled = true
 			task.Enabled = true
-			eng.TaskStore().Update(task)
+			if err := eng.TaskStore().Update(task); err != nil {
+				return fmt.Errorf("enable task: %w", err)
+			}
 		}
 
 		fmt.Fprintf(cmd.OutOrStdout(), "Task %q started...\n", task.Name)
@@ -43,10 +45,14 @@ var runCmd = &cobra.Command{
 
 		elapsed := time.Since(start)
 
-		// 恢复禁用状态
+		// 使用 defer 确保 disabled 状态恢复（即使 Run panic）
 		if wasDisabled {
-			task.Enabled = false
-			eng.TaskStore().Update(task)
+			defer func() {
+				task.Enabled = false
+				if err := eng.TaskStore().Update(task); err != nil {
+					panic(fmt.Errorf("restore disabled state: %w", err))
+				}
+			}()
 		}
 
 		// 获取最新日志
