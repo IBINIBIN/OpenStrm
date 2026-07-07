@@ -51,7 +51,7 @@ func (e *Engine) TaskStore() *TaskStore {
 	return e.taskStore
 }
 
-// Logger returns the Logger for use by API consumers.
+// Logger returns the Logger for use by CLI/API consumers.
 func (e *Engine) Logger() *Logger {
 	return e.logger
 }
