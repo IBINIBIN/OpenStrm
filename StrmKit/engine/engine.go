@@ -26,16 +26,18 @@ func New(dbPath string) (*Engine, error) {
 		return nil, fmt.Errorf("engine: init db: %w", err)
 	}
 
+	idx := NewIndex(db)
+
 	return &Engine{
 		db:        db,
 		taskStore: NewTaskStore(db),
 		logger:    NewLogger(db),
 		scanner:   NewScanner(),
 		filter:    NewFilter(),
-		index:     NewIndex(db),
+		index:     idx,
 		generator: NewGenerator(),
 		copier:    NewCopier(),
-		syncDel:   NewSyncDel(NewIndex(db)),
+		syncDel:   NewSyncDel(idx),
 	}, nil
 }
 

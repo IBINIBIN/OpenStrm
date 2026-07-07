@@ -88,10 +88,13 @@ func TestEngine_Run_SyncDelete(t *testing.T) {
 	os.WriteFile(filepath.Join(outDir, "orphan.mp4.strm"), []byte("orphan"), 0644) // source no longer exists
 
 	dbPath := filepath.Join(t.TempDir(), "strmkit.db")
-	engine, _ := New(dbPath)
+	engine, err := New(dbPath)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
 	defer engine.Close()
 
-	taskID, _ := engine.TaskStore().Create(&Task{
+	taskID, err := engine.TaskStore().Create(&Task{
 		Name:             "Delete Test",
 		SourcePath:       srcDir,
 		OutputPath:       outDir,
@@ -102,6 +105,9 @@ func TestEngine_Run_SyncDelete(t *testing.T) {
 		SyncDelete:       true,
 		Enabled:          true,
 	})
+	if err != nil {
+		t.Fatalf("Create task: %v", err)
+	}
 
 	// Pre-populate index with entries (simulating historical runs)
 	idx := NewIndex(engine.db)
@@ -113,7 +119,9 @@ func TestEngine_Run_SyncDelete(t *testing.T) {
 	os.Remove(filepath.Join(srcDir, "delete_me.mp4"))
 
 	// Run
-	engine.Run(taskID)
+	if err := engine.Run(taskID); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
 
 	// orphan.mp4 and delete_me.mp4 strm should both be deleted
 	for _, name := range []string{"delete_me.mp4.strm", "orphan.mp4.strm"} {
