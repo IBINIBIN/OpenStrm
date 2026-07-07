@@ -51,6 +51,11 @@ func (e *Engine) TaskStore() *TaskStore {
 	return e.taskStore
 }
 
+// Logger returns the Logger for use by API consumers.
+func (e *Engine) Logger() *Logger {
+	return e.logger
+}
+
 // Run executes the full pipeline for the given task.
 func (e *Engine) Run(taskID int64) error {
 	task, err := e.taskStore.Get(taskID)
