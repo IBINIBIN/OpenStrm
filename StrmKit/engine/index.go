@@ -78,3 +78,32 @@ func (ix *Index) CleanOrphans(taskID int64, outputDir string, keepRelPaths map[s
 
 	return deleted, nil
 }
+
+func (ix *Index) getOrphans(taskID int64, keepRelPaths map[string]bool) ([]string, error) {
+	rows, err := ix.db.Query(
+		"SELECT source_path FROM file_index WHERE task_id = ?", taskID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var orphans []string
+	for rows.Next() {
+		var relPath string
+		if err := rows.Scan(&relPath); err != nil {
+			return nil, err
+		}
+		if !keepRelPaths[relPath] {
+			orphans = append(orphans, relPath)
+		}
+	}
+	return orphans, rows.Err()
+}
+
+func (ix *Index) remove(taskID int64, relPath string) {
+	ix.db.Exec(
+		"DELETE FROM file_index WHERE task_id=? AND source_path=?",
+		taskID, relPath,
+	)
+}
